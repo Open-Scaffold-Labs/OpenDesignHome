@@ -6,13 +6,13 @@ Dale, November 30, 2026: "I'm a big data modeling guy. I'd like every one of our
 
 ## Scorecard
 
-**Overall grade: F.** There is no tenant or ownership isolation, and boot-time reseeding can delete challenges, which cascades to every player's designs and votes.
+**Overall grade: F.** See the known issues below; access-control detail is tracked in the private CTO scorecard because this repository is public.
 
 | Dimension | Score (0-4) | Evidence |
 |---|---|---|
 | Normalization | 2 | server/src/index.js: mostly flat tables, JSONB used for room_template/design_data/canvasData/badges (reasonable). Denormalized counters odh_designs.vote_count, odh_challenges.entry_count, odh_profiles.designs_submitted/votes_cast/challenges_won and odh_leaderboard are copies of derivable data. oia_project_tear_sheets.furnitureItemId is a VARCHAR pointer with no table. |
 | FK integrity | 2 | 7 REFERENCES in server/src/index.js (odh_designs.challenge_id and odh_votes.design_id CASCADE; oia_products.vendorId, oia_tear_sheets/oia_favorites/oia_material_samples.productId, oia_project_tear_sheets.tearSheetId with default NO ACTION). No FK on user ids: odh_designs.user_id, odh_votes.voter_id, odh_profiles.user_id, odh_leaderboard.user_id, oia_favorites.userId, oia_floor_plans.createdBy/projectId; no projects table exists. Code also writes oia_activity_log (server/src/routes/products.js) which is never created. |
-| Tenant isolation / RLS | 0 | No tenant/org key on any table and no RLS or policies. App-layer filter is only per-user on odh_designs (server/src/routes/designs.js WHERE user_id). oia_* routes (products.js, roomPlanner.js) query by id/projectId with no owner check, so any logged-in user can read/modify others' floor plans, tear sheets and vendors. |
+| Tenant isolation / RLS | 0 | Access-control finding: tracked in the private CTO scorecard (this repository is public). |
 | Naming consistency | 1 | Two conventions: odh_* tables use snake_case columns; oia_* tables use quoted camelCase (vendorId, createdAt, passwordHash). Mixed plural/singular table names (odh_leaderboard), prefixes odh_/oia_ in one DB. |
 | Shared entities from @openscaffold modules | 0 |  |
 | Money in integer cents | 1 | odh_furniture.price_usd and retail_price DECIMAL(10,2); oia_products.price and retailPrice DECIMAL(10,2). No integer cents anywhere. |
@@ -511,14 +511,13 @@ Unique: UNIQUE("userId", "productId")
 
 ## Known issues
 
-- **critical** — Boot seeding runs `DELETE FROM odh_challenges` (cascades to all designs and votes) and `DELETE FROM odh_furniture` when counts are low: `server/src/index.js:355-395`. Use idempotent upserts.
-- **critical** — No tenant or owner isolation and no RLS. `oia_*` routes (`server/src/routes/products.js`, `roomPlanner.js`) let any logged-in user read or change others' floor plans, tear sheets and favourites. Add owner keys, checks and RLS.
-- **high** — No migrations. All DDL is runtime `CREATE TABLE IF NOT EXISTS` plus swallowed `ALTER`s in `server/src/index.js`; code writes to `oia_activity_log` (`server/src/routes/products.js`) which is never created. Add numbered migrations and a runner.
-- **high** — User id columns (`user_id`, `voter_id`, `userId`, `createdBy`, `projectId`) have no FK; `oia_*` FKs use default NO ACTION; `odh_leaderboard` has no unique key on user/period (`server/src/index.js:272-340`).
-- **medium** — Prices are DECIMAL(10,2), not integer cents (`odh_furniture`, `oia_products`).
-- **medium** — Mixed naming: `odh_*` snake_case vs quoted camelCase in `oia_*`; audit columns are inconsistent and `updated_at`/`created_by` are mostly missing.
-- **medium** — Local `odh_users`/`odh_profiles` and stored counters (`vote_count`, `entry_count`, leaderboard) copy data that should come from shared modules or be derived.
-- Caveat: no SQL files exist, so the parser ERD comes from the JS template strings. `CLAUDE.md` mentions a shared `users` table, but the code creates `odh_users`. The last commit mentions Supabase while `db.js` uses a generic `DATABASE_URL`; the production database was not inspected, so the real schema may differ.
+- **critical**: Stop destructive reseeding at boot: replace DELETE FROM odh_challenges / odh_furniture with idempotent upserts keyed on a natural key (and never cascade-delete user designs/votes). (`server/src/index.js:355-360, 395`)
+- **critical**: Access-control finding: tracked in the private CTO scorecard (this repository is public).
+- **high**: Introduce numbered SQL migrations with a runner and move all runtime DDL out of index.js; create the missing oia_activity_log and an oia_projects table. (`server/src/index.js:55-345; server/src/routes/products.js:61`)
+- **high**: Add FKs to odh_users(id) with deliberate ON DELETE for all user id columns, add UNIQUE(user_id, period, period_start) on odh_leaderboard, and set explicit ON DELETE on oia_* FKs. (`server/src/index.js:272-340`)
+- **medium**: Convert prices to integer cents (price_cents, retail_price_cents) and migrate data. (`server/src/index.js:75-110,158-185`)
+- **medium**: Standardise on snake_case columns (rename quoted camelCase in oia_*), and add created_at/updated_at/created_by consistently. (`server/src/index.js:141-250`)
+- **medium**: Access-control finding: tracked in the private CTO scorecard (this repository is public).
 
 Fixes that change the schema are migrations. On a production app each one needs Dale's yes before it is written or applied (STD-41 / STD-56).
 
