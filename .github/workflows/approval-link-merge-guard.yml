@@ -1,12 +1,18 @@
-# Approval-link merge guard. Pin a commit of the shared reusable workflow;
-# do not copy the script. No secret is required.
-# See Open-Scaffold-Labs/openscaffold-core/docs/APPROVAL-LINK-MERGE-GUARD.md
-# (added by openscaffold-core#45).
+# Approval-link merge guard (self-contained).
 #
-# Pin is openscaffold-core main b8ca397b810f302b46c94c2e3596473afc2a409c
-# (squash-merge of #45). This repository's default branch (main)
-# auto-deploys to production. The check is not marked required in branch
-# protection (that would be a settings change).
+# Copied from Open-Scaffold-Labs/openscaffold-core
+# .github/workflows/approval-link-merge-guard.yml at
+# b8ca397b810f302b46c94c2e3596473afc2a409c (squash-merge of #45).
+#
+# This repository is public, so GitHub will not let it call that private
+# reusable workflow. The checker is inlined here with auto_deploys true
+# because this repository's default branch auto-deploys to production.
+# The Approved-by and do-not-merge rules are unchanged. No secret is
+# required. The workflow only reads the pull request (title, body,
+# labels) and never writes back.
+#
+# Do not mark this check as required in branch protection from a rollout
+# PR (that is a repository settings change and needs a separate approval).
 
 name: Approval-link merge guard
 
@@ -20,9 +26,296 @@ permissions:
 
 jobs:
   approval-link:
-    uses: Open-Scaffold-Labs/openscaffold-core/.github/workflows/approval-link-merge-guard.yml@b8ca397b810f302b46c94c2e3596473afc2a409c
-    with:
-      auto_deploys: true
-    permissions:
-      contents: read
-      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate the approval-link merge guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTO_DEPLOYS: 'true'
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PR_NUMBER:-}" ]; then
+            echo "This workflow must run on a pull_request event (opened, edited, labeled, unlabeled, synchronize, or reopened)." >&2
+            exit 2
+          fi
+          script="${RUNNER_TEMP}/check-approval-link.mjs"
+          cat > "$script" << 'OSL_APPROVAL_LINK_EOF'
+          #!/usr/bin/env node
+          /**
+           * Approval-link merge guard for Open Scaffold Labs pull requests.
+           *
+           * The checker is a pure function of PR title, body, labels, and the
+           * caller's `autoDeploys` flag. It never writes to GitHub and never
+           * treats a line in the body as an approval of the change itself: it
+           * only verifies that a do-not-merge mark is absent, and, when the
+           * default branch auto-deploys to production, that the body contains a
+           * checkable Approved-by line that points at a prior human approval.
+           *
+           * Usage:
+           *   node scripts/check-approval-link.mjs <pr.json>
+           *   node scripts/check-approval-link.mjs --stdin
+           *
+           * pr.json shape:
+           *   { "title": string, "body": string, "labels": string[], "autoDeploys": boolean }
+           *
+           * Exit 0 on pass, 1 on fail, 2 on usage or input error.
+           */
+          
+          const DO_NOT_MERGE_PHRASE = /\bdo[\s._-]*not[\s._-]*merge\b/i;
+          const DO_NOT_MERGE_AT_START = /^\s*do[\s._-]*not[\s._-]*merge\b/i;
+          const APPROVAL_PREFIX = /^(?:approved-by|approval)\s*:\s*(.+)$/i;
+          const DALE_NAME = /^dale(?:\s+raaen)?$/i;
+          const DALE_REF = /^(?:t[0-9]+[a-z0-9]*|pos\s*\d+|https:\/\/[^\s)]{3,500})$/i;
+          const LEAD_REF = /^DOC-08\s*:\s*(?:shared[ -]?modules?|test[ -]?sites?)$/i;
+          
+          export {
+            DO_NOT_MERGE_PHRASE,
+            evaluateApprovalLink,
+            isDoNotMergeLabel,
+            parseApprovalLines,
+            stripIgnoredBodyRegions,
+            titleIsDoNotMerge,
+            visibleBodyHasDoNotMergeLine,
+          };
+          
+          function isDoNotMergeLabel(name) {
+            if (typeof name !== 'string') return false;
+            const normalized = name.trim().toLowerCase().replace(/[\s._]+/g, '-');
+            return normalized === 'do-not-merge';
+          }
+          
+          function titleIsDoNotMerge(title) {
+            return DO_NOT_MERGE_PHRASE.test(String(title || ''));
+          }
+          
+          function stripIgnoredBodyRegions(body) {
+            let s = String(body || '');
+            s = s.replace(/<!--[\s\S]*?-->/g, '');
+            s = s.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^(\1)[ \t]*$/gm, '');
+            return s;
+          }
+          
+          function stripMarkdownLineDecor(line) {
+            let s = String(line || '').replace(/\r$/, '');
+            s = s.replace(/^\s*(?:>[ \t]*)+/, '');
+            s = s.replace(/^\s*[-*+][ \t]+/, '');
+            s = s.replace(/^\s*\d+[.)][ \t]+/, '');
+            s = s.trim();
+            let prev;
+            do {
+              prev = s;
+              s = s.replace(/^(?:\*\*|__|\*|_)(.+)\1$/, '$1').trim();
+            } while (s !== prev);
+            s = s.replace(/^(?:\*\*|__|\*|_)+/, '').replace(/(?:\*\*|__|\*|_)+$/, '').trim();
+            return s;
+          }
+          
+          function visibleBodyHasDoNotMergeLine(body) {
+            const text = stripIgnoredBodyRegions(body);
+            for (const raw of text.split('\n')) {
+              const line = stripMarkdownLineDecor(raw);
+              if (DO_NOT_MERGE_AT_START.test(line)) return true;
+            }
+            return false;
+          }
+          
+          function parseApprover(rest) {
+            const trimmed = String(rest || '').trim();
+            const matched = trimmed.match(/^(.+?)\s*\(([^)]+)\)(?:\s*[.!?]|[ \t]+[—\u2013\-].*)?\s*$/);
+            if (!matched) {
+              return {
+                ok: false,
+                raw: trimmed,
+                reason: 'Approved-by line must be "Approved-by: Dale (<ref>)" or "Approved-by: lead (DOC-08: shared-module|test-site)"',
+              };
+            }
+            const who = matched[1].trim();
+            const ref = matched[2].trim();
+            if (DALE_NAME.test(who)) {
+              if (DALE_REF.test(ref)) return { ok: true, kind: 'dale', who: 'Dale', ref };
+              return {
+                ok: false,
+                raw: trimmed,
+                reason: 'Dale reference must be a message id (t525 or t525u), a card position (pos 2165), or an https:// URL',
+              };
+            }
+            if (/^lead$/i.test(who)) {
+              if (LEAD_REF.test(ref)) return { ok: true, kind: 'lead', who: 'lead', ref };
+              return {
+                ok: false,
+                raw: trimmed,
+                reason: 'lead reference must be "DOC-08: shared-module" or "DOC-08: test-site"',
+              };
+            }
+            return {
+              ok: false,
+              raw: trimmed,
+              reason: 'approver must be Dale, or lead where DOC-08 allows (shared modules or test sites)',
+            };
+          }
+          
+          function parseApprovalLines(body) {
+            const text = stripIgnoredBodyRegions(body);
+            const found = [];
+            for (const raw of text.split('\n')) {
+              const line = stripMarkdownLineDecor(raw);
+              const matched = line.match(APPROVAL_PREFIX);
+              if (!matched) continue;
+              found.push(parseApprover(matched[1]));
+            }
+            return found;
+          }
+          
+          function evaluateApprovalLink(input) {
+            const title = input?.title == null ? '' : String(input.title);
+            const body = input?.body == null ? '' : String(input.body);
+            const labels = Array.isArray(input?.labels) ? input.labels.map((name) => String(name)) : [];
+            const autoDeploys = Boolean(input?.autoDeploys);
+          
+            const doNotMerge = [];
+            if (titleIsDoNotMerge(title)) doNotMerge.push('title contains "do not merge"');
+            const flaggedLabels = labels.filter(isDoNotMergeLabel);
+            if (flaggedLabels.length) {
+              doNotMerge.push(`label "${flaggedLabels[0]}" marks the PR do-not-merge`);
+            }
+            if (visibleBodyHasDoNotMergeLine(body)) {
+              doNotMerge.push('body has a "Do not merge" line');
+            }
+            if (doNotMerge.length) {
+              return {
+                ok: false,
+                blocked: 'do-not-merge',
+                reasons: doNotMerge,
+                message: 'This pull request is marked do-not-merge and the merge guard failed. Remove the title phrase, the do-not-merge label, and any body line that starts with "Do not merge" before it can pass.',
+              };
+            }
+          
+            if (!autoDeploys) {
+              return {
+                ok: true,
+                blocked: null,
+                reasons: [],
+                message: 'No do-not-merge mark. auto_deploys is false, so an Approved-by line is not required.',
+              };
+            }
+          
+            const parsed = parseApprovalLines(body);
+            const valid = parsed.filter((line) => line.ok);
+            if (valid.length) {
+              const first = valid[0];
+              return {
+                ok: true,
+                blocked: null,
+                reasons: [],
+                approval: first,
+                message: `Approved-by line accepted: ${first.who} (${first.ref}).`,
+              };
+            }
+          
+            const invalid = parsed.filter((line) => !line.ok);
+            const reasons = [
+              "this repository's default branch auto-deploys to production, so the PR body must contain an Approved-by line",
+            ];
+            for (const line of invalid) {
+              reasons.push(`found a line that did not match the format: ${line.reason}`);
+            }
+            return {
+              ok: false,
+              blocked: 'approval-required',
+              reasons,
+              message:
+                'Add a checkable line to the PR body, then edit the body so this check re-runs. Formats: "Approved-by: Dale (t525)", "Approved-by: Dale (pos 2165)", "Approved-by: Dale (https://...)", "Approved-by: lead (DOC-08: shared-module)", or "Approved-by: lead (DOC-08: test-site)". "Approval:" is also accepted as the prefix. Lead approval applies only where DOC-08 allows it (shared modules or test sites). HTML comments and fenced code blocks are ignored.',
+            };
+          }
+          
+          function printUsage(stream) {
+            stream.write(
+              'Usage: node scripts/check-approval-link.mjs <pr.json>\n' +
+                '       node scripts/check-approval-link.mjs --stdin\n' +
+                'pr.json: { "title", "body", "labels", "autoDeploys" }\n',
+            );
+          }
+          
+          function loadPayload(argv, readStdin) {
+            if (argv.includes('--help') || argv.includes('-h')) {
+              return { help: true };
+            }
+            if (argv.includes('--stdin')) {
+              const raw = readStdin();
+              if (!raw.trim()) throw new Error('stdin was empty');
+              return { payload: JSON.parse(raw) };
+            }
+            const pathArg = argv.find((arg) => !arg.startsWith('--'));
+            if (!pathArg) throw new Error('missing pr.json path (or pass --stdin)');
+            const fs = argv._fs;
+            return { payload: JSON.parse(fs.readFileSync(pathArg, 'utf8')) };
+          }
+          
+          function assertPayload(payload) {
+            if (payload == null || typeof payload !== 'object' || Array.isArray(payload)) {
+              throw new Error('payload must be a JSON object');
+            }
+            if (payload.labels != null && !Array.isArray(payload.labels)) {
+              throw new Error('labels must be an array of strings when present');
+            }
+          }
+          
+          function main(argv, io) {
+            let loaded;
+            try {
+              loaded = loadPayload(argv, io.readStdin);
+            } catch (err) {
+              io.stderr.write(`${err.message}\n`);
+              printUsage(io.stderr);
+              return 2;
+            }
+            if (loaded.help) {
+              printUsage(io.stdout);
+              return 0;
+            }
+            try {
+              assertPayload(loaded.payload);
+            } catch (err) {
+              io.stderr.write(`${err.message}\n`);
+              return 2;
+            }
+            const result = evaluateApprovalLink(loaded.payload);
+            io.stdout.write(`${result.message}\n`);
+            for (const reason of result.reasons) {
+              io.stdout.write(`- ${reason}\n`);
+            }
+            return result.ok ? 0 : 1;
+          }
+          
+          const isDirectRun =
+            Boolean(process.argv[1]) &&
+            import.meta.url === new URL(`file://${process.argv[1]}`).href;
+          
+          if (isDirectRun) {
+            const fs = await import('node:fs');
+            const code = main(Object.assign(process.argv.slice(2), { _fs: fs }), {
+              stdin: process.stdin,
+              stdout: process.stdout,
+              stderr: process.stderr,
+              readStdin: () => fs.readFileSync(0, 'utf8'),
+            });
+            process.exit(code);
+          }
+          
+          export { main, assertPayload };
+          OSL_APPROVAL_LINK_EOF
+          raw="${RUNNER_TEMP}/pr.raw.json"
+          payload="${RUNNER_TEMP}/pr.json"
+          gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq '{title, body, labels: [.labels[].name]}' > "$raw"
+          node -e '
+            const fs = require("fs");
+            const pr = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            pr.autoDeploys = process.env.AUTO_DEPLOYS === "true";
+            pr.body = pr.body || "";
+            pr.labels = Array.isArray(pr.labels) ? pr.labels : [];
+            fs.writeFileSync(process.argv[2], JSON.stringify(pr));
+          ' "$raw" "$payload"
+          node "$script" "$payload"
