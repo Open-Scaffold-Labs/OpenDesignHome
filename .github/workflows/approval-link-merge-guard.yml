@@ -1,0 +1,28 @@
+# Approval-link merge guard. Pin a commit of the shared reusable workflow;
+# do not copy the script. No secret is required.
+# See Open-Scaffold-Labs/openscaffold-core/docs/APPROVAL-LINK-MERGE-GUARD.md
+# (added by openscaffold-core#45).
+#
+# Pin is openscaffold-core main b8ca397b810f302b46c94c2e3596473afc2a409c
+# (squash-merge of #45). This repository's default branch (main)
+# auto-deploys to production. The check is not marked required in branch
+# protection (that would be a settings change).
+
+name: Approval-link merge guard
+
+on:
+  pull_request:
+    types: [opened, edited, labeled, unlabeled, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  approval-link:
+    uses: Open-Scaffold-Labs/openscaffold-core/.github/workflows/approval-link-merge-guard.yml@b8ca397b810f302b46c94c2e3596473afc2a409c
+    with:
+      auto_deploys: true
+    permissions:
+      contents: read
+      pull-requests: read
