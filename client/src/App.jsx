@@ -25,8 +25,8 @@ const RoomViewerPage = lazy(() => import('./pages/RoomViewerPage'))
 const WelcomeOnboarding = lazy(() => import('./pages/WelcomeOnboarding'))
 const Test3DPage = lazy(() => import('./pages/Test3DPage'))
 
-// Dev mode — skip auth entirely
-const DEV_MODE = true
+// Dev mode (skip the login screen) is off: the server requires a verified session on every secured route.
+const DEV_MODE = false
 const DEV_USER = { id: 1, username: 'designer', name: 'Designer' }
 
 export default function App() {
