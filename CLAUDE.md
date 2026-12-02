@@ -60,9 +60,9 @@ cd OpenDesignHome/client && npm run build
 # 2. Copy to deploy staging
 rm -rf /tmp/odh-deploy/public && mkdir -p /tmp/odh-deploy/public
 cp -r client/dist/* /tmp/odh-deploy/public/
-cp server/src/index.js /tmp/odh-deploy/server/src/index.js
-cp server/src/db.js /tmp/odh-deploy/server/src/db.js
+cp server/src/*.js /tmp/odh-deploy/server/src/
 cp server/src/routes/*.js /tmp/odh-deploy/server/src/routes/
+cp -r server/migrations /tmp/odh-deploy/server/migrations
 
 # 3. Deploy
 cd /tmp/odh-deploy && vercel --prod --yes --scope open-scaffold-labs
@@ -71,7 +71,7 @@ cd /tmp/odh-deploy && vercel --prod --yes --scope open-scaffold-labs
 vercel alias <deployment-url> open-design-home.vercel.app --scope open-scaffold-labs
 ```
 
-**CRITICAL**: Always copy `db.js` to the deploy directory — the server imports it.
+**CRITICAL**: Always copy every `server/src/*.js` file (db.js, auth.js, tenant.js, schema.js, ...) to the deploy directory — the server imports them. Schema changes ship as numbered migrations in `server/migrations/` and are applied only with explicit approval (`npm run migrate`); see `docs/security-decisions.md`.
 
 ## Structure
 ```
