@@ -3,5 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "node --test client/src/game/*.test.mjs client/src/game/judge/*.test.mjs"
+  },
   "engines": { "node": ">=18" }
 }

@@ -1,7 +1,7 @@
 # OpenDesignHome — Claude Working Instructions
 
 ## Project Identity
-- **App**: Open Design Home — Free room design game (Design Home alternative)
+- **App**: Open Design Home — Free 3D Room Challenge game
 - **GitHub**: https://github.com/CindyRaaen/OpenDesignHome
 - **Live**: https://open-design-home.vercel.app
 - **Organization**: Open Scaffold Labs
@@ -26,14 +26,14 @@ Never use standalone scripts with `process.exit()` — they crash the server.
 
 ## Game Concept
 
-Open Design Home is a free alternative to the Design Home mobile game:
+Open Design Home is a free, equal-access 3D room-design challenge game:
 1. Players browse **challenges** — each challenge features a room type (living room, bedroom, kitchen, dining room, bathroom, studio)
 2. Players enter a challenge and see a **perspective room view** with walls, windows, fireplace, and furniture placement slots
 3. Players customize the room: choose **wallpaper**, **flooring**, **rugs**, and tap empty slots to place **furniture** from a 48-item catalog
 4. Submitted designs go to **voting** where other players rate them
 5. **Leaderboards** track top designers
 
-Key difference from Design Home: 100% free, no in-app purchases, no virtual currency.
+Core principle: 100% free, equal-access catalog, no in-app purchases, no virtual currency.
 
 ## Tech Stack
 - **Frontend**: React 19 + Vite + Tailwind CSS v3 (PostCSS pattern, NOT v4)
@@ -48,7 +48,7 @@ Key difference from Design Home: 100% free, no in-app purchases, no virtual curr
 
 ## Database
 - **Table prefix**: `odh_`
-- **Shared DB**: `postgresql://[user]@localhost:5432/openfirehouse` (or Neon cloud in production)
+- **Shared DB**: `postgresql://[user]@localhost:5432/opendesignhome` (or Neon cloud in production)
 - **Token key**: `odh_token`
 - **Tables**: `odh_challenges`, `odh_furniture`, `odh_designs`, `odh_votes`, `odh_profiles`, `odh_leaderboard`
 
