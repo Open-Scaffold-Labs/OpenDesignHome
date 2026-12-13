@@ -9,10 +9,16 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@openscaffold/room-3d": "file:../vendor/openscaffold-room-3d-0.1.0-872e19cf.tgz",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "three": "^0.183.2"
+  },
+  "overrides": {
+    "@openscaffold/room-3d": {
+      "three": "$three"
+    }
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.7.0",
